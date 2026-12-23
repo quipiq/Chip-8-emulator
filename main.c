@@ -1,9 +1,15 @@
+// Commandes
+// gcc main.c -o main $(pkg-config --cflags --libs raylib)
+// ./main "ROM.ch8" IPS
+
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
 #include <stdbool.h>
+#include "raylib.h"
 
 //////////////// Define constant ////////////////
 
@@ -13,6 +19,10 @@
 #define FONTSET_SIZE 80 // size of the fontset
 #define height 32
 #define width 64
+#define rectHeight 20
+#define rectWidth 20
+#define screenHeight height*rectHeight
+#define screenWidth width*rectWidth
 
 uint8_t fontset[FONTSET_SIZE] = { // define the fontset of the chip8, for each letter, a sprite of 5 bytes
 	0xF0, 0x90, 0x90, 0x90, 0xF0, // 0
@@ -61,16 +71,15 @@ void show_memory(const uint8_t* memory){ // show the memory value
 	printf("\n");
 };
 
-void load_ROM(const char* filename,chip8* core) {
+void load_ROM(const char* ROM_file,chip8* core) {
 
 	char s[32] = "ROM/"; 
-	strcat(s, filename);
+	strcat(s, ROM_file);
 	FILE *flux = fopen(s, "rb"); // rb car fichier binaire
 
 	if (!flux){
-		printf("Ouverture de la ROM impossible\n");
+		printf("Ouverture de la ROM %s impossible\n", ROM_file);
 	} else {
-		printf("Copie de la mémoire en cours\n");
 
 		int c; // On prend le type int car ici on lit des entiers en hexa
 		int i = 0;
@@ -79,7 +88,7 @@ void load_ROM(const char* filename,chip8* core) {
 			i ++;
 		};
 		fclose(flux);	
-		printf("Copie de la mémoire réussie\n");
+		printf("Copie de la mémoire de la ROM %s réussie\n", ROM_file);
 	}
 };
 
@@ -90,9 +99,9 @@ void load_fontset(chip8* core){
 }
 
 
-chip8* initialize_core() {
+chip8* initialize_core(char ROM_file[]) {
 	chip8* core = calloc(1, sizeof(chip8)); // set up of the cip8 core
-	load_ROM("br8kout.ch8",core); // load ROM into core memory
+	load_ROM(ROM_file,core); // load ROM into core memory
 	load_fontset(core); // load fontset
 	core->pc = ROM_START_ADDRESS; // set up the first instruction
 	return core;
@@ -117,7 +126,7 @@ void OP(chip8* core) { // find the instruction and execute it
 		core->pc = core->opcode%0x1000; // keep nnn which is the rest of the euclidien division
 	}
 	else if (core->opcode/0x1000==2){ // CALL to nnn where instruction is 2nnn
-		core->stack[core->sp] = core->pc+2; // add to stack the next pc
+		core->stack[core->sp] = core->pc; // add to stack the next instruction which is stock in pc
 		core->sp += 1;
 		core->pc = core->opcode%0x1000; // keep nnn which is the rest of the euclidien division
 	}
@@ -240,12 +249,12 @@ void OP(chip8* core) { // find the instruction and execute it
 		core->registers[0xF] = 0;
 
 		int x0 = core->registers[Vx]%width; // starting coords
-		int y0 = core->registers[Vx]%height; // starting coords
+		int y0 = core->registers[Vy]%height; // starting coords
 
-		for(int i; i<n; i++) {
+		for(int i=0; i<n; i++) {
 			uint8_t sprite_row = core->memory[core->index + i]; // current sprite row
-			for(int j; j<8; j++){
-				int pixel = (sprite_row >> j) & 1; // current pixel
+			for(int j=0; j<8; j++){
+				int pixel = (sprite_row << j) & 0b10000000; // current pixel
 				if (pixel){
 					if (core->video[(x0 + j) + (y0 + i)*width]==0xFFFFFFFF){
 						core->registers[0xF] = 1;
@@ -261,7 +270,7 @@ void OP(chip8* core) { // find the instruction and execute it
 			core->pc+=2;
 		};
 	}
-	else if ((core->opcode/0x1000==0xE) && (core->opcode%0x100==0x9E)){ // when Ex9E skip next instruction if the the key associate to Vx is not pressed
+	else if ((core->opcode/0x1000==0xE) && (core->opcode%0x100==0xA1)){ // when ExA1 skip next instruction if the the key associate to Vx is not pressed
 		int Vx = (core->opcode%0x1000)/0x100;
 		if (!core->keypad[core->registers[Vx]]) {
 			core->pc+=2;
@@ -285,11 +294,11 @@ void OP(chip8* core) { // find the instruction and execute it
 			core->pc -= 2; // This action is making the while, by going back one instruction
 		};
 	}
-	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x15)){ // when Fx07 set time delay value to register Vx
+	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x15)){ // when Fx15 set time delay value to register Vx
 		int Vx = (core->opcode%0x1000)/0x100;
 		core->delayTimer = core->registers[Vx];
 	}
-	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x18)){ // when Fx07 set sound timer value to register Vx
+	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x18)){ // when Fx18 set sound timer value to register Vx
 		int Vx = (core->opcode%0x1000)/0x100;
 		core->soundTimer = core->registers[Vx];
 	}
@@ -308,7 +317,7 @@ void OP(chip8* core) { // find the instruction and execute it
 		core->memory[core->index+1] = (value%100)/10;
 		core->memory[core->index+2] = value%10;
 	}
-	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x55)){ // when Fx55 stock the valeu of V0 to Vx in memory at location I
+	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x55)){ // when Fx55 stock the value of V0 to Vx in memory at location I
 		int Vx = (core->opcode%0x1000)/0x100;
 		for(int i; i<=Vx; i++){
 			core->memory[core->index+i] = core->registers[i];
@@ -324,10 +333,66 @@ void OP(chip8* core) { // find the instruction and execute it
 }
 
 void cycle(chip8* core){
+
+	core->opcode = (core->memory[core->pc] << 8) | core->memory[core->pc+1]; //fetch the curret instruction
+	core->pc+=2; // update the pc value 
+
+	OP(core); // execute the current instruction 
+
+	if(core->delayTimer>0){ // manage the value of delayTimer
+		core->delayTimer --;
+	};
+
+	if(core->soundTimer>0){ // manage the value of soundTimer
+		core->soundTimer --;
+	};
+
 }
 
-int main(){
-	chip8* core = initialize_core();
+int main(int argc, char *argv[]){
+	chip8* core = initialize_core(argv[1]);
+
+	InitWindow(screenWidth, screenHeight, "Emulator Chip-8");
+
+    SetTargetFPS(atoi(argv[2]));               // Set our game to run at 60 frames-per-second
+
+    // Main game loop
+    while (!WindowShouldClose())    // Detect window close button or ESC key
+    {
+    	cycle(core); // update the chip-8 core values
+
+    	//problem de détection de touche 
+    	// Find keys pressed
+		core->keypad[0x0] = IsKeyPressed(KEY_X);
+		core->keypad[0x1] = IsKeyPressed(KEY_ONE);
+		core->keypad[0x2] = IsKeyPressed(KEY_TWO);
+		core->keypad[0x3] = IsKeyPressed(KEY_THREE);
+		core->keypad[0x4] = IsKeyPressed(KEY_A);
+		core->keypad[0x5] = IsKeyPressed(KEY_Z);
+		core->keypad[0x6] = IsKeyPressed(KEY_E);
+		core->keypad[0x7] = IsKeyPressed(KEY_Q);
+		core->keypad[0x8] = IsKeyPressed(KEY_S);
+		core->keypad[0x9] = IsKeyPressed(KEY_D);
+		core->keypad[0xA] = IsKeyPressed(KEY_W);
+		core->keypad[0xB] = IsKeyPressed(KEY_C);
+		core->keypad[0xC] = IsKeyPressed(KEY_FOUR);
+		core->keypad[0xD] = IsKeyPressed(KEY_R);
+		core->keypad[0xE] = IsKeyPressed(KEY_F);
+		core->keypad[0xF] = IsKeyPressed(KEY_V);   
+  
+        BeginDrawing();
+
+            ClearBackground(RAYWHITE);
+            for(int i=0; i<height*width; i++){
+            	if (core->video[i]==0xFFFFFFFF){
+            		DrawRectangle((i%64)*rectWidth, (i/64)*rectHeight, rectWidth, rectHeight, MAROON);
+            	};
+            };
+
+        EndDrawing();
+    }
+
+    CloseWindow();
 
 	free_chip8(core); // free the core's data
 	return 0;
