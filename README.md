@@ -45,7 +45,14 @@ In the ROM that are already saved, some is for the test of the emulator
 
 ## Results
 
+IBM logo
 ![IBM logo](images/ibm.png)
+
+ROM of test
 ![ROM of test](images/menu.png)
+
+Menu of Space Invaders
 ![Menu of Space Invaders](images/space_invaders.png)
+
+Game of Space Invaders
 ![Game of Space Invaders](images/space_invaders_game.png)
