@@ -1,6 +1,6 @@
 // Commandes
 // gcc main.c -o main $(pkg-config --cflags --libs raylib)
-// ./main "ROM.ch8" IPS
+// ./main "ROM.ch8" FPS
 
 
 #include <stdio.h>
@@ -55,17 +55,17 @@ typedef struct chip8{
 	uint8_t keypad[16];
 	uint32_t video[width*height];
 	uint16_t opcode;
+	uint8_t waitKey;
 }chip8;
 
 //////////////// Define functions ////////////////
 
 uint8_t random_bytes(){ // choose a random bytes
-	srand(time(NULL));
-	return rand() % 0xFF;
+	return rand() % 0x100;
 }
 
 void show_memory(const uint8_t* memory){ // show the memory value
-	for(int i; i<=ROM_END_ADDRESS; i+=2){
+	for(int i = 0; i<=ROM_END_ADDRESS; i+=2){
 		printf("%02x%02x ", memory[i], memory[i+1]);
 	};
 	printf("\n");
@@ -93,7 +93,7 @@ void load_ROM(const char* ROM_file,chip8* core) {
 };
 
 void load_fontset(chip8* core){
-	for(int i; i<FONTSET_SIZE; i++){
+	for(int i = 0; i<FONTSET_SIZE; i++){
 		core->memory[FONSET_START_ADDRESS+i] = fontset[i];
 	};
 }
@@ -104,6 +104,7 @@ chip8* initialize_core(char ROM_file[]) {
 	load_ROM(ROM_file,core); // load ROM into core memory
 	load_fontset(core); // load fontset
 	core->pc = ROM_START_ADDRESS; // set up the first instruction
+	srand(time(NULL)); // set up the random seed
 	return core;
 }
 
@@ -116,7 +117,7 @@ void free_chip8(chip8* core) {
 
 void OP(chip8* core) { // find the instruction and execute it 
 	if (core->opcode==0x00E0){ // clear screen
-		memset(core->video, 0, width*height);
+		memset(core->video, 0, sizeof(core->video)); // cette fonction travail sur des octets
 	}
 	else if (core->opcode==0x00EE){ // return from a subroutine
 		core->sp -=1;
@@ -170,16 +171,19 @@ void OP(chip8* core) { // find the instruction and execute it
 		int Vx = (core->opcode%0x1000)/0x100;
 		int Vy = (core->opcode%0x100)/0x10;
 		core->registers[Vx]|=core->registers[Vy]; // same as core->registers[Vx] = core->registers[Vx]|core->registers[Vy]
+		core->registers[0xF] = 0;
 	}
 	else if ((core->opcode/0x1000==8) && (core->opcode%0x10==2)){ // when 8xy2 set up Vx = Vx&Vy
 		int Vx = (core->opcode%0x1000)/0x100;
 		int Vy = (core->opcode%0x100)/0x10;
 		core->registers[Vx]&=core->registers[Vy]; // same as core->registers[Vx] = core->registers[Vx]&core->registers[Vy]
+		core->registers[0xF] = 0;
 	}
 	else if ((core->opcode/0x1000==8) && (core->opcode%0x10==3)){ // when 8xy3 set up Vx = Vx^Vy
 		int Vx = (core->opcode%0x1000)/0x100;
 		int Vy = (core->opcode%0x100)/0x10;
 		core->registers[Vx]^=core->registers[Vy]; // same as core->registers[Vx] = core->registers[Vx]^core->registers[Vy]
+		core->registers[0xF] = 0;
 	}
 	else if ((core->opcode/0x1000==8) && (core->opcode%0x10==4)){ // when 8xy4 set up Vx = Vx+Vy and VF = carry out
 		int Vx = (core->opcode%0x1000)/0x100;
@@ -248,18 +252,27 @@ void OP(chip8* core) { // find the instruction and execute it
 		int n = core->opcode%0x10;
 		core->registers[0xF] = 0;
 
-		int x0 = core->registers[Vx]%width; // starting coords
-		int y0 = core->registers[Vy]%height; // starting coords
+		int x0 = core->registers[Vx]; // starting coords
+		int y0 = core->registers[Vy]; // starting coords
 
 		for(int i=0; i<n; i++) {
 			uint8_t sprite_row = core->memory[core->index + i]; // current sprite row
 			for(int j=0; j<8; j++){
 				int pixel = (sprite_row << j) & 0b10000000; // current pixel
+				//clipping
+				// if (pixel && (x0 + j)<64 && (y0 + i)< 32){
+				// 	if (core->video[(x0 + j) + (y0 + i)*width]==0xFFFFFFFF){
+				// 		core->registers[0xF] = 1;
+				// 	};
+				// 	core->video[(x0 + j) + (y0 + i)*width] ^= 0xFFFFFFFF;
+				// };
+
+				//wrapping
 				if (pixel){
-					if (core->video[(x0 + j) + (y0 + i)*width]==0xFFFFFFFF){
+					if (core->video[(x0 + j)%width + ((y0 + i)%height)*width]==0xFFFFFFFF){
 						core->registers[0xF] = 1;
 					};
-					core->video[(x0 + j) + (y0 + i)*width] ^= 0xFFFFFFFF;
+					core->video[(x0 + j)%width + ((y0 + i)%height)*width] ^= 0xFFFFFFFF;
 				};
 			};
 		};
@@ -283,11 +296,19 @@ void OP(chip8* core) { // find the instruction and execute it
 	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x0A)){ // when Fx0A wait a key press and them store it into Vx 
 		int Vx = (core->opcode%0x1000)/0x100;
 		bool flag = true;
-		for(int i; i<16; i++){ // search if a key is pressed
-			if (core->keypad[i]){
-				core->registers[Vx] = i;
+		if(core->waitKey) {
+			if(!core->keypad[core->waitKey]){
+				core->registers[Vx] = core->waitKey;
+				core->waitKey = 0;
 				flag = false;
-				break;
+			}
+		}
+		else {
+			for(int i = 0; i<16; i++){ // search if a key is pressed
+				if (core->keypad[i]){
+					core->waitKey = i;
+					break;
+				};
 			};
 		};
 		if (flag){
@@ -319,17 +340,18 @@ void OP(chip8* core) { // find the instruction and execute it
 	}
 	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x55)){ // when Fx55 stock the value of V0 to Vx in memory at location I
 		int Vx = (core->opcode%0x1000)/0x100;
-		for(int i; i<=Vx; i++){
+		for(int i = 0; i<=Vx; i++){
 			core->memory[core->index+i] = core->registers[i];
 		};
+		core->index = Vx + 1;
 	}
 	else if ((core->opcode/0x1000==0xF) && (core->opcode%0x100==0x65)){ // when Fx65 stock the value of V0 to Vx from memory at location I
 		int Vx = (core->opcode%0x1000)/0x100;
-		for(int i; i<=Vx; i++){
+		for(int i = 0; i<=Vx; i++){
 			core->registers[i] = core->memory[core->index+i];
 		};
+		core->index = Vx + 1;
 	}
-
 }
 
 void cycle(chip8* core){
@@ -339,14 +361,6 @@ void cycle(chip8* core){
 
 	OP(core); // execute the current instruction 
 
-	if(core->delayTimer>0){ // manage the value of delayTimer
-		core->delayTimer --;
-	};
-
-	if(core->soundTimer>0){ // manage the value of soundTimer
-		core->soundTimer --;
-	};
-
 }
 
 int main(int argc, char *argv[]){
@@ -354,41 +368,48 @@ int main(int argc, char *argv[]){
 
 	InitWindow(screenWidth, screenHeight, "Emulator Chip-8");
 
-    SetTargetFPS(atoi(argv[2]));               // Set our game to run at 60 frames-per-second
+    SetTargetFPS(atoi(argv[2])); // Set our game to run at 60 frames-per-second
 
     // Main game loop
     while (!WindowShouldClose())    // Detect window close button or ESC key
     {
-    	cycle(core); // update the chip-8 core values
+    	for(int i = 0; i<11; i++){
+    		cycle(core); // update the chip-8 core values
+    	};
 
-    	//problem de détection de touche 
+    	if(core->delayTimer>0){ // manage the value of delayTimer
+			core->delayTimer --;
+		};
+
+		if(core->soundTimer>0){ // manage the value of soundTimer
+			core->soundTimer --;
+		};
+
     	// Find keys pressed
-		core->keypad[0x0] = IsKeyPressed(KEY_X);
-		core->keypad[0x1] = IsKeyPressed(KEY_ONE);
-		core->keypad[0x2] = IsKeyPressed(KEY_TWO);
-		core->keypad[0x3] = IsKeyPressed(KEY_THREE);
-		core->keypad[0x4] = IsKeyPressed(KEY_A);
-		core->keypad[0x5] = IsKeyPressed(KEY_Z);
-		core->keypad[0x6] = IsKeyPressed(KEY_E);
-		core->keypad[0x7] = IsKeyPressed(KEY_Q);
-		core->keypad[0x8] = IsKeyPressed(KEY_S);
-		core->keypad[0x9] = IsKeyPressed(KEY_D);
-		core->keypad[0xA] = IsKeyPressed(KEY_W);
-		core->keypad[0xB] = IsKeyPressed(KEY_C);
-		core->keypad[0xC] = IsKeyPressed(KEY_FOUR);
-		core->keypad[0xD] = IsKeyPressed(KEY_R);
-		core->keypad[0xE] = IsKeyPressed(KEY_F);
-		core->keypad[0xF] = IsKeyPressed(KEY_V);   
+		core->keypad[0x0] = IsKeyDown(KEY_X);
+		core->keypad[0x1] = IsKeyDown(KEY_ONE);
+		core->keypad[0x2] = IsKeyDown(KEY_TWO);
+		core->keypad[0x3] = IsKeyDown(KEY_THREE);
+		core->keypad[0x4] = IsKeyDown(KEY_Q);
+		core->keypad[0x5] = IsKeyDown(KEY_W);
+		core->keypad[0x6] = IsKeyDown(KEY_E);
+		core->keypad[0x7] = IsKeyDown(KEY_A);
+		core->keypad[0x8] = IsKeyDown(KEY_S);
+		core->keypad[0x9] = IsKeyDown(KEY_D);
+		core->keypad[0xA] = IsKeyDown(KEY_Z);
+		core->keypad[0xB] = IsKeyDown(KEY_C);
+		core->keypad[0xC] = IsKeyDown(KEY_FOUR);
+		core->keypad[0xD] = IsKeyDown(KEY_R);
+		core->keypad[0xE] = IsKeyDown(KEY_F);
+		core->keypad[0xF] = IsKeyDown(KEY_V); 
   
-        BeginDrawing();
-
+        BeginDrawing(); // screen drawing 
             ClearBackground(RAYWHITE);
             for(int i=0; i<height*width; i++){
             	if (core->video[i]==0xFFFFFFFF){
-            		DrawRectangle((i%64)*rectWidth, (i/64)*rectHeight, rectWidth, rectHeight, MAROON);
+            		DrawRectangle((i%width)*rectWidth, (i/width)*rectHeight, rectWidth, rectHeight, MAROON);
             	};
             };
-
         EndDrawing();
     }
 
