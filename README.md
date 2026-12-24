@@ -20,6 +20,8 @@ I advice you to use wether 60 or 120 FPS.
 
 Keys which are used for this emulator are
 
+|||||
+| :-: | :-: | :-: | :-: |
 | 1 | 2 | 3 | 4 |
 | A | Z | E | R |  
 | Q | S | D | F |
@@ -39,3 +41,11 @@ In the ROM that are already saved, some is for the test of the emulator
 | test_opcode | rocket launch. |  
 |             | snake          | 
 |             | space invaders | 
+
+
+## Results
+
+![IBM logo](images/ibm.png)
+![ROM of test](images/menu.png)
+![Menu of Space Invaders](images/space_invaders.png)
+![Game of Space Invaders](images/space_invaders_game.png)
